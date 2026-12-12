@@ -25,9 +25,9 @@ DEFAULT_CONFIG = {
     "browser": "",
     "port": 5500,
     "session_minutes": 60,
-    "ai_provider": "grok",
+    "ai_provider": "groq",
     "ai_api_key": "",
-    "ai_model": "grok-4.7",
+    "ai_model": "llama-3.3-70b-versatile",
     "project_goal": "Build a complete web application with a frontend, backend and API.",
     "project_name": "MyProject",
     "topics": ["Python project structure", "JavaScript DOM manipulation", "CSS responsive layout", "Git branching basics", "HTML accessibility"],
@@ -206,25 +206,25 @@ def safe_project_path(project, relative):
         raise ValueError("That path is protected.")
     return path
 
-def grok_request(config, messages, tools):
+def groq_request(config, messages, tools):
     import urllib.request
     import urllib.error
     key=str(config.get("ai_api_key","")).strip()
     if not key:
         raise RuntimeError("Add your API key in DevGhost settings first.")
-    payload={"model":config.get("ai_model") or "grok-4.7","messages":messages,"tools":tools,"tool_choice":"auto","temperature":0.7,"max_completion_tokens":6000}
-    request=urllib.request.Request("https://api.x.ai/v1/chat/completions",data=json.dumps(payload).encode("utf-8"),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"},method="POST")
+    payload={"model":config.get("ai_model") or "llama-3.3-70b-versatile","messages":messages,"tools":tools,"tool_choice":"auto","temperature":0.7,"max_completion_tokens":6000}
+    request=urllib.request.Request("https://api.groq.com/openai/v1/chat/completions",data=json.dumps(payload).encode("utf-8"),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"},method="POST")
     try:
         with urllib.request.urlopen(request,timeout=120) as response:
             data=json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail=exc.read().decode("utf-8",errors="replace")[:2000]
-        raise RuntimeError(f"Grok API returned HTTP {exc.code}: {detail}") from exc
+        raise RuntimeError(f"Groq API returned HTTP {exc.code}: {detail}") from exc
     except (urllib.error.URLError,TimeoutError) as exc:
-        raise RuntimeError(f"Could not reach Grok API: {exc}") from exc
+        raise RuntimeError(f"Could not reach Groq API: {exc}") from exc
     choices=data.get("choices") or []
     if not choices:
-        raise RuntimeError("Grok returned no response choices.")
+        raise RuntimeError("Groq returned no response choices.")
     return choices[0]["message"]
 
 def agent_tools():
@@ -301,11 +301,11 @@ def run_agent_turn(config, project, goal, history, report, stop_event):
     tools=agent_tools()
     for _ in range(8):
         if stop_event.is_set(): return False
-        message=grok_request(config,history,tools)
+        message=groq_request(config,history,tools)
         history.append(message)
         calls=message.get("tool_calls") or []
         if not calls:
-            content=message.get("content") or "Grok returned no text."
+            content=message.get("content") or "Groq returned no text."
             report(content[:2500])
             return False
         for call in calls:
@@ -401,7 +401,7 @@ def launch_dashboard(config):
     status=tk.StringVar(value="Ready")
     duration=tk.IntVar(value=int(config["session_minutes"]))
     api_key=tk.StringVar(value=str(config.get("ai_api_key","")))
-    model=tk.StringVar(value=str(config.get("ai_model","grok-4.7")))
+    model=tk.StringVar(value=str(config.get("ai_model","llama-3.3-70b-versatile")))
     goal=tk.StringVar(value=str(config.get("project_goal","Build a complete web application with a frontend, backend and API.")))
     project_name=tk.StringVar(value=str(config.get("project_name","MyProject")) )
     style=ttk.Style(root)
@@ -420,7 +420,7 @@ def launch_dashboard(config):
     ttk.Spinbox(controls,from_=1,to=240,textvariable=duration,width=7).pack(side="left",padx=12)
     settings=ttk.Frame(frame)
     settings.pack(fill="x",pady=(12,0))
-    ttk.Label(settings,text="Grok API key").pack(anchor="w")
+    ttk.Label(settings,text="Groq API key").pack(anchor="w")
     ttk.Entry(settings,textvariable=api_key,show="*",width=70).pack(fill="x",pady=(3,8))
     ttk.Label(settings,text="Model").pack(anchor="w")
     ttk.Entry(settings,textvariable=model).pack(fill="x",pady=(3,8))
@@ -465,12 +465,12 @@ def launch_dashboard(config):
             status.set("Enter a project goal first.")
             return
         config["ai_api_key"]=api_key.get().strip()
-        config["ai_model"]=model.get().strip() or "grok-4.7"
+        config["ai_model"]=model.get().strip() or "llama-3.3-70b-versatile"
         config["project_goal"]=selected_goal
         config["project_name"]=selected_project
         CONFIG_FILE.write_text(json.dumps(config,indent=2),encoding="utf-8")
         if not config["ai_api_key"]:
-            status.set("Enter your Grok API key first.")
+            status.set("Enter your Groq API key first.")
             return
         stop_event.clear()
         start_button.configure(state="disabled")
