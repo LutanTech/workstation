@@ -29,6 +29,7 @@ DEFAULT_CONFIG = {
     "ai_api_key": "",
     "ai_model": "grok-4.7",
     "project_goal": "Build a complete web application with a frontend, backend and API.",
+    "project_name": "MyProject",
     "topics": ["Python project structure", "JavaScript DOM manipulation", "CSS responsive layout", "Git branching basics", "HTML accessibility"],
     "open_urls": ["https://developer.mozilla.org/", "https://docs.python.org/3/"]
 }
@@ -324,10 +325,17 @@ def run_agent_turn(config, project, goal, history, report, stop_event):
     report("Agent reached the action limit for this turn. Continuing with a fresh planning turn.")
     return False
 
-def run_automation(config, minutes, goal, report, stop_event):
+def run_automation(config, minutes, goal, project_name, report, stop_event):
     duration=min(240,max(1,int(minutes)))*60
     root,starter=make_workspace(config)
-    project=root/"Projects"/"AutomationLab"
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _().]{0,59}",project_name):
+        report("Project name is invalid. Use letters, numbers, spaces, underscores, dots or parentheses.")
+        return
+    projects=(root/"Projects").resolve()
+    project=(projects/project_name).resolve()
+    if project.parent!=projects:
+        report("Project path is outside the DevGhost workspace. Automation stopped.")
+        return
     project.mkdir(parents=True,exist_ok=True)
     for name in ("index.html","style.css","app.js"):
         source=starter/name
@@ -385,8 +393,8 @@ def launch_dashboard(config):
     import threading
     root=tk.Tk()
     root.title("DevGhost Workstation")
-    root.geometry("680x650")
-    root.minsize(560,560)
+    root.geometry("680x700")
+    root.minsize(560,620)
     root.configure(bg="#171321")
     stop_event=threading.Event()
     worker=None
@@ -395,6 +403,7 @@ def launch_dashboard(config):
     api_key=tk.StringVar(value=str(config.get("ai_api_key","")))
     model=tk.StringVar(value=str(config.get("ai_model","grok-4.7")))
     goal=tk.StringVar(value=str(config.get("project_goal","Build a complete web application with a frontend, backend and API.")))
+    project_name=tk.StringVar(value=str(config.get("project_name","MyProject")) )
     style=ttk.Style(root)
     style.theme_use("clam")
     style.configure("TFrame",background="#171321")
@@ -415,6 +424,8 @@ def launch_dashboard(config):
     ttk.Entry(settings,textvariable=api_key,show="*",width=70).pack(fill="x",pady=(3,8))
     ttk.Label(settings,text="Model").pack(anchor="w")
     ttk.Entry(settings,textvariable=model).pack(fill="x",pady=(3,8))
+    ttk.Label(settings,text="Project name").pack(anchor="w")
+    ttk.Entry(settings,textvariable=project_name).pack(fill="x",pady=(3,8))
     ttk.Label(settings,text="Project goal").pack(anchor="w")
     ttk.Entry(settings,textvariable=goal).pack(fill="x",pady=(3,8))
     buttons=ttk.Frame(frame)
@@ -446,12 +457,17 @@ def launch_dashboard(config):
             status.set("Enter a duration between 1 and 240 minutes.")
             return
         selected_goal=goal.get().strip()
+        selected_project=project_name.get().strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _().]{0,59}",selected_project):
+            status.set("Enter a valid project name using letters, numbers, spaces, underscores, dots or parentheses.")
+            return
         if not selected_goal:
             status.set("Enter a project goal first.")
             return
         config["ai_api_key"]=api_key.get().strip()
         config["ai_model"]=model.get().strip() or "grok-4.7"
         config["project_goal"]=selected_goal
+        config["project_name"]=selected_project
         CONFIG_FILE.write_text(json.dumps(config,indent=2),encoding="utf-8")
         if not config["ai_api_key"]:
             status.set("Enter your Grok API key first.")
@@ -461,7 +477,7 @@ def launch_dashboard(config):
         stop_button.configure(state="normal")
         def execute():
             try:
-                run_automation(config,selected,selected_goal,report,stop_event)
+                run_automation(config,selected,selected_goal,selected_project,report,stop_event)
             finally:
                 root.after(0,lambda:(start_button.configure(state="normal"),stop_button.configure(state="disabled")))
         worker=threading.Thread(target=execute,daemon=True)
