@@ -192,9 +192,145 @@ def show_status():
     for row in activities:
         print(" | ".join(str(value) for value in row))
 
+def automation_cycle(config, project, cycle):
+    tasks = [
+        ("HTML structure", "Create a semantic page section with a heading, description and accessible navigation.", "export function renderSection(title, description){\n    const section=document.createElement('section');\n    const heading=document.createElement('h2');\n    const text=document.createElement('p');\n    heading.textContent=title;\n    text.textContent=description;\n    section.append(heading,text);\n    return section;\n}\n"),
+        ("CSS layout", "Build a responsive card layout using CSS Grid.", ".card-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:1rem}\n.card{padding:1.25rem;border:1px solid #ddd;border-radius:12px}\n"),
+        ("JavaScript interaction", "Add a reusable accessible button interaction.", "export function setButtonState(button,active){\n    button.setAttribute('aria-pressed',String(Boolean(active)));\n    button.classList.toggle('is-active',Boolean(active));\n}\n"),
+        ("Form validation", "Validate required form fields without relying on browser alerts.", "export function validateForm(form){\n    const invalid=[...form.querySelectorAll('[required]')].filter(field=>!field.value.trim());\n    invalid.forEach(field=>field.setAttribute('aria-invalid','true'));\n    return invalid.length===0;\n}\n"),
+        ("Project documentation", "Document the modules and how to run the project.", "# Automation Lab\\n\\nThis project is maintained by DevGhost's bounded local automation session.\\n\\n## Modules\\n\\nEach cycle adds one small, reviewable frontend exercise.\\n")
+    ]
+    title, objective, source = tasks[(cycle-1)%len(tasks)]
+    tasks_dir = project / "automation" / "tasks"
+    modules_dir = project / "automation" / "modules"
+    tasks_dir.mkdir(parents=True,exist_ok=True)
+    modules_dir.mkdir(parents=True,exist_ok=True)
+    task_file = tasks_dir / f"task_{cycle:03}.md"
+    module_file = modules_dir / f"module_{cycle:03}.txt"
+    task_file.write_text(f"# Cycle {cycle}: {title}\\n\\n{objective}\\n\\nStatus: generated for review.\\n",encoding="utf-8")
+    module_file.write_text(source,encoding="utf-8")
+    log("automation_cycle",f"cycle={cycle}; task={title}")
+    return title, task_file
+
+def launch_preview(project, port):
+    return subprocess.Popen([sys.executable,"-m","http.server",str(port),"--bind","127.0.0.1","--directory",str(project)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+
+def run_automation(config, minutes, report, stop_event):
+    duration=min(240,max(1,int(minutes)))*60
+    root, starter=make_workspace(config)
+    project=root/"Projects"/"AutomationLab"
+    project.mkdir(parents=True,exist_ok=True)
+    for name in ("index.html","style.css","app.js"):
+        source=starter/name
+        target=project/name
+        if not target.exists():
+            shutil.copy2(source,target)
+    if not open_editor(config,project):
+        report("Could not start VS Code. Automation stopped.")
+        return
+    try:
+        server=launch_preview(project,int(config["port"]))
+    except OSError as exc:
+        report(f"Could not start preview server: {exc}")
+        return
+    started=time.monotonic()
+    cycle=0
+    report(f"Running in {project}")
+    open_browser(config,f"http://127.0.0.1:{int(config['port'])}")
+    report("Preview is live. Automation is running.")
+    try:
+        while not stop_event.is_set() and time.monotonic()-started<duration:
+            cycle+=1
+            title,task=automation_cycle(config,project,cycle)
+            report(f"Cycle {cycle}: {title} | {task.name}")
+            remaining=duration-(time.monotonic()-started)
+            if remaining<=0 or stop_event.wait(min(120,remaining)):
+                break
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+        log("automation_stopped",f"cycles={cycle}")
+        report(f"Stopped. Completed {cycle} automation cycles.")
+
+def launch_dashboard(config):
+    import tkinter as tk
+    from tkinter import ttk
+    import threading
+    root=tk.Tk()
+    root.title("DevGhost Workstation")
+    root.geometry("620x460")
+    root.minsize(520,380)
+    root.configure(bg="#171321")
+    stop_event=threading.Event()
+    worker=None
+    status=tk.StringVar(value="Ready")
+    duration=tk.IntVar(value=int(config["session_minutes"]))
+    cycle_log=tk.StringVar(value="Press Start to begin the automated session.")
+    style=ttk.Style(root)
+    style.theme_use("clam")
+    style.configure("TFrame",background="#171321")
+    style.configure("TLabel",background="#171321",foreground="#f5efff",font=("Segoe UI",10))
+    style.configure("Title.TLabel",font=("Segoe UI",22,"bold"),foreground="#d9a7ff")
+    style.configure("TButton",font=("Segoe UI",10,"bold"),padding=9)
+    frame=ttk.Frame(root,padding=24)
+    frame.pack(fill="both",expand=True)
+    ttk.Label(frame,text="DevGhost",style="Title.TLabel").pack(anchor="w")
+    ttk.Label(frame,text="Automated workstation session").pack(anchor="w",pady=(2,22))
+    controls=ttk.Frame(frame)
+    controls.pack(fill="x")
+    ttk.Label(controls,text="Run duration (minutes)").pack(side="left")
+    ttk.Spinbox(controls,from_=1,to=240,textvariable=duration,width=7).pack(side="left",padx=12)
+    buttons=ttk.Frame(frame)
+    buttons.pack(fill="x",pady=18)
+    start_button=ttk.Button(buttons,text="START")
+    stop_button=ttk.Button(buttons,text="STOP",state="disabled")
+    start_button.pack(side="left",fill="x",expand=True,padx=(0,6))
+    stop_button.pack(side="left",fill="x",expand=True,padx=(6,0))
+    ttk.Label(frame,textvariable=status,font=("Segoe UI",11,"bold")).pack(anchor="w",pady=(4,10))
+    panel=tk.Text(frame,height=11,bg="#211b2e",fg="#eee5fa",insertbackground="#eee5fa",relief="flat",wrap="word",font=("Consolas",9),padx=12,pady=10)
+    panel.pack(fill="both",expand=True)
+    panel.insert("end","DevGhost is idle. Your workspace and existing projects will not be overwritten.\\n")
+    panel.configure(state="disabled")
+    def report(message):
+        def append():
+            panel.configure(state="normal")
+            panel.insert("end",message+"\\n")
+            panel.see("end")
+            panel.configure(state="disabled")
+            status.set(message)
+        root.after(0,append)
+    def start():
+        nonlocal worker
+        if worker and worker.is_alive():
+            return
+        try:
+            selected=max(1,min(240,int(duration.get())))
+        except (ValueError,tk.TclError):
+            status.set("Enter a duration between 1 and 240 minutes.")
+            return
+        stop_event.clear()
+        start_button.configure(state="disabled")
+        stop_button.configure(state="normal")
+        worker=threading.Thread(target=run_automation,args=(config,selected,report,stop_event),daemon=True)
+        worker.start()
+    def stop():
+        stop_event.set()
+        status.set("Stopping after the current operation...")
+        stop_button.configure(state="disabled")
+    def close():
+        stop_event.set()
+        root.destroy()
+    start_button.configure(command=start)
+    stop_button.configure(command=stop)
+    root.protocol("WM_DELETE_WINDOW",close)
+    root.mainloop()
+
 def main():
     parser = argparse.ArgumentParser(description="DevGhost Windows workstation helper")
-    parser.add_argument("command", choices=("init", "run", "research", "status", "create", "projects", "open"), nargs="?", default="init")
+    parser.add_argument("command", choices=("init", "run", "research", "status", "create", "projects", "open", "gui"), nargs="?", default="gui")
     parser.add_argument("name", nargs="?")
     parser.add_argument("--minutes", type=int)
     parser.add_argument("--query", default="")
@@ -204,7 +340,7 @@ def main():
         raise SystemExit(1)
     config = load_config()
     connect().close()
-    if args.command == "init":
+    if args.command == "gui":\n        launch_dashboard(config)\n    elif args.command == "init":
         root, project = make_workspace(config)
         print(f"Workspace: {root}\nStarter project: {project}")
         print(f"Configuration: {CONFIG_FILE}")
