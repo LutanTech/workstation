@@ -25,6 +25,9 @@ DEFAULT_CONFIG = {
     "browser": "",
     "port": 5500,
     "session_minutes": 60,
+    "ai_provider": "grok",
+    "ai_api_key": "",
+    "ai_model": "",
     "topics": ["Python project structure", "JavaScript DOM manipulation", "CSS responsive layout", "Git branching basics", "HTML accessibility"],
     "open_urls": ["https://developer.mozilla.org/", "https://docs.python.org/3/"]
 }
