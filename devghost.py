@@ -232,7 +232,7 @@ def agent_tools():
         ("read_file","Read a UTF-8 project file.",{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}),
         ("write_file","Create or update a UTF-8 project file.",{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}),
         ("create_directory","Create a project directory.",{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}),
-        ("run_check","Run a safe project validation command. Allowed: python -m compileall ., python -m pytest, node --check <relative-js-file>, npm test, npm run build, git status --short.",{"type":"object","properties":{"command":{"type":"string"},"target":{"type":"string"}},"required":["command"]}),
+        ("run_check","Run a project check or install declared dependencies. Allowed: python -m compileall ., python -m pytest, node --check <relative-js-file>, npm test, npm run build, npm install, python -m pip install -r requirements.txt, git status --short.",{"type":"object","properties":{"command":{"type":"string"},"target":{"type":"string"}},"required":["command"]}),
         ("finish_goal","Mark the requested project goal complete when implementation and checks are genuinely finished.",{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"]})
     ]
     return [{"type":"function","function":{"name":name,"description":description,"parameters":schema}} for name,description,schema in definitions]
@@ -241,7 +241,8 @@ def execute_agent_tool(name, arguments, project):
     if name=="finish_goal":
         return {"finished":True,"summary":str(arguments.get("summary","Goal marked complete."))}
     if name=="list_files":
-        directory=safe_project_path(project,arguments.get("directory","."))
+        relative=arguments.get("directory",".")
+        directory=project.resolve() if relative=="." else safe_project_path(project,relative)
         if not directory.is_dir():
             return {"error":"Directory not found."}
         entries=[]
@@ -277,9 +278,13 @@ def execute_agent_tool(name, arguments, project):
         elif command=="node --check" and target:
             args=["node","--check",str(safe_project_path(project,target))]
         elif command=="npm test":
-            args=["npm","test","--","--runInBand"]
+            args=["npm","test"]
         elif command=="npm run build":
             args=["npm","run","build"]
+        elif command=="npm install":
+            args=["npm","install","--ignore-scripts"]
+        elif command=="python -m pip install -r requirements.txt":
+            args=[sys.executable,"-m","pip","install","-r","requirements.txt"]
         elif command=="git status --short":
             args=["git","status","--short"]
         else:
@@ -380,8 +385,8 @@ def launch_dashboard(config):
     import threading
     root=tk.Tk()
     root.title("DevGhost Workstation")
-    root.geometry("620x460")
-    root.minsize(520,380)
+    root.geometry("680x650")
+    root.minsize(560,560)
     root.configure(bg="#171321")
     stop_event=threading.Event()
     worker=None
