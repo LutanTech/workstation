@@ -8,6 +8,7 @@ import time
 import webbrowser
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote_plus
 
 try:
     import keyboard
@@ -113,44 +114,38 @@ def open_browser(config, url):
         log("browser_error", exc)
         print(f"Could not open browser: {exc}")
 
+def wait_or_stop(seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if keyboard and keyboard.is_pressed("F8"):
+            return True
+        time.sleep(min(1, max(0, deadline - time.monotonic())))
+    return False
+
 def run_session(config, minutes=None):
-    duration = max(1, int(minutes if minutes is not None else config["session_minutes"])) * 60
+    duration = min(240, max(1, int(minutes if minutes is not None else config["session_minutes"]))) * 60
     root, project = make_workspace(config)
     open_editor(config, project)
     topics = list(config.get("topics") or DEFAULT_CONFIG["topics"])
     urls = list(config.get("open_urls") or DEFAULT_CONFIG["open_urls"])
+    low = max(5, int(config["break_min_seconds"]))
+    high = max(low, int(config["break_max_seconds"]))
     started = time.monotonic()
     with connect() as db:
         cursor = db.execute("INSERT INTO sessions(started_at,status) VALUES(?,?)",
                             (now(), "running"))
         session_id = cursor.lastrowid
-    print("DevGhost session started. Press F8 to stop safely.")
+    print("DevGhost session started. Press F8 or Ctrl+C to stop.")
     log("session_started", f"id={session_id}; workspace={root}")
     try:
         while time.monotonic() - started < duration:
-            if keyboard and keyboard.is_pressed("F8"):
-                print("Stop requested.")
-                break
             topic = random.choice(topics)
-            search_url = "https://www.youtube.com/results?search_query=" + topic.replace(" ", "+")
-            open_browser(config, search_url)
-            if keyboard:
-                print("F8 stops the session.")
-            remaining = duration - (time.monotonic() - started)
-            pause = random.randint(
-                max(5, int(config["break_min_seconds"])),
-                max(6, int(config["break_max_seconds"]))
-            )
-            time.sleep(min(pause, max(1, remaining)))
-            if keyboard and keyboard.is_pressed("F8"):
-                print("Stop requested.")
+            open_browser(config, "https://www.youtube.com/results?search_query=" + quote_plus(topic))
+            if wait_or_stop(min(random.randint(low, high), max(1, duration - (time.monotonic() - started)))):
                 break
-            reference = random.choice(urls)
-            open_browser(config, reference)
-            remaining = duration - (time.monotonic() - started)
-            if remaining <= 0:
+            open_browser(config, random.choice(urls))
+            if wait_or_stop(min(random.randint(8, 25), max(1, duration - (time.monotonic() - started)))):
                 break
-            time.sleep(min(random.randint(8, 25), max(1, remaining)))
     except KeyboardInterrupt:
         print("\nInterrupted.")
     finally:
@@ -158,7 +153,7 @@ def run_session(config, minutes=None):
             db.execute("UPDATE sessions SET ended_at=?,status=? WHERE id=?",
                        (now(), "stopped", session_id))
         log("session_stopped", f"id={session_id}")
-        print("Session ended. Your workspace and activity log are saved.")
+        print("Session ended. Workspace and activity log are saved.")
 
 def show_status():
     with connect() as db:
