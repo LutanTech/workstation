@@ -113,14 +113,45 @@ def open_project(config, name):
         return
     open_editor(config, project)
 
+def find_editor(config):
+    configured=str(config.get("vscode","")).strip()
+    candidates=[]
+    if configured:
+        resolved=shutil.which(configured)
+        if resolved:
+            candidates.append(resolved)
+        elif Path(configured).is_file():
+            candidates.append(str(Path(configured).resolve()))
+    for command in ("code","cursor"):
+        resolved=shutil.which(command)
+        if resolved and resolved not in candidates:
+            candidates.append(resolved)
+    local=Path.home()/"AppData"/"Local"/"Programs"
+    candidates.extend([
+        str(local/"Microsoft VS Code"/"Code.exe"),
+        str(local/"Cursor"/"Cursor.exe"),
+        str(Path("C:/Program Files/Microsoft VS Code/Code.exe")),
+        str(Path("C:/Program Files/Cursor/Cursor.exe"))
+    ])
+    for candidate in candidates:
+        if Path(candidate).is_file() or shutil.which(candidate):
+            return candidate
+    return None
+
 def open_editor(config, folder):
+    editor=find_editor(config)
+    if not editor:
+        message="Could not find VS Code or Cursor. Install one or set the full executable path in devghost.json under vscode."
+        print(message)
+        log("editor_error",message)
+        return False
     try:
-        subprocess.Popen([config["vscode"], str(folder)])
-        log("opened_vscode", folder)
+        subprocess.Popen([editor,str(folder)])
+        log("opened_editor",f"{editor}: {folder}")
         return True
-    except (OSError, ValueError) as exc:
-        print(f"Could not launch VS Code: {exc}")
-        log("vscode_error", exc)
+    except (OSError,ValueError) as exc:
+        print(f"Could not launch editor: {exc}")
+        log("editor_error",exc)
         return False
 
 def open_browser(config, url):
