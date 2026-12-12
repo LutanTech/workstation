@@ -198,7 +198,7 @@ def automation_cycle(config, project, cycle):
         ("CSS layout", "Build a responsive card layout using CSS Grid.", ".card-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:1rem}\n.card{padding:1.25rem;border:1px solid #ddd;border-radius:12px}\n"),
         ("JavaScript interaction", "Add a reusable accessible button interaction.", "export function setButtonState(button,active){\n    button.setAttribute('aria-pressed',String(Boolean(active)));\n    button.classList.toggle('is-active',Boolean(active));\n}\n"),
         ("Form validation", "Validate required form fields without relying on browser alerts.", "export function validateForm(form){\n    const invalid=[...form.querySelectorAll('[required]')].filter(field=>!field.value.trim());\n    invalid.forEach(field=>field.setAttribute('aria-invalid','true'));\n    return invalid.length===0;\n}\n"),
-        ("Project documentation", "Document the modules and how to run the project.", "# Automation Lab\\n\\nThis project is maintained by DevGhost's bounded local automation session.\\n\\n## Modules\\n\\nEach cycle adds one small, reviewable frontend exercise.\\n")
+        ("Project documentation", "Document the modules and how to run the project.", "# Automation Lab\n\nThis project is maintained by DevGhost's bounded local automation session.\n\n## Modules\n\nEach cycle adds one small, reviewable frontend exercise.\n")
     ]
     title, objective, source = tasks[(cycle-1)%len(tasks)]
     tasks_dir = project / "automation" / "tasks"
@@ -207,7 +207,7 @@ def automation_cycle(config, project, cycle):
     modules_dir.mkdir(parents=True,exist_ok=True)
     task_file = tasks_dir / f"task_{cycle:03}.md"
     module_file = modules_dir / f"module_{cycle:03}.txt"
-    task_file.write_text(f"# Cycle {cycle}: {title}\\n\\n{objective}\\n\\nStatus: generated for review.\\n",encoding="utf-8")
+    task_file.write_text(f"# Cycle {cycle}: {title}\n\n{objective}\n\nStatus: generated for review.\n",encoding="utf-8")
     module_file.write_text(source,encoding="utf-8")
     log("automation_cycle",f"cycle={cycle}; task={title}")
     return title, task_file
@@ -268,7 +268,6 @@ def launch_dashboard(config):
     worker=None
     status=tk.StringVar(value="Ready")
     duration=tk.IntVar(value=int(config["session_minutes"]))
-    cycle_log=tk.StringVar(value="Press Start to begin the automated session.")
     style=ttk.Style(root)
     style.theme_use("clam")
     style.configure("TFrame",background="#171321")
@@ -292,12 +291,12 @@ def launch_dashboard(config):
     ttk.Label(frame,textvariable=status,font=("Segoe UI",11,"bold")).pack(anchor="w",pady=(4,10))
     panel=tk.Text(frame,height=11,bg="#211b2e",fg="#eee5fa",insertbackground="#eee5fa",relief="flat",wrap="word",font=("Consolas",9),padx=12,pady=10)
     panel.pack(fill="both",expand=True)
-    panel.insert("end","DevGhost is idle. Your workspace and existing projects will not be overwritten.\\n")
+    panel.insert("end","DevGhost is idle. Your workspace and existing projects will not be overwritten.\n")
     panel.configure(state="disabled")
     def report(message):
         def append():
             panel.configure(state="normal")
-            panel.insert("end",message+"\\n")
+            panel.insert("end",message+"\n")
             panel.see("end")
             panel.configure(state="disabled")
             status.set(message)
@@ -314,7 +313,12 @@ def launch_dashboard(config):
         stop_event.clear()
         start_button.configure(state="disabled")
         stop_button.configure(state="normal")
-        worker=threading.Thread(target=run_automation,args=(config,selected,report,stop_event),daemon=True)
+        def execute():
+            try:
+                run_automation(config,selected,report,stop_event)
+            finally:
+                root.after(0,lambda:(start_button.configure(state="normal"),stop_button.configure(state="disabled")))
+        worker=threading.Thread(target=execute,daemon=True)
         worker.start()
     def stop():
         stop_event.set()
