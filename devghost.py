@@ -1,5 +1,7 @@
 import argparse
 import json
+import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -68,6 +70,43 @@ def make_workspace(config):
             log("created_file", path)
     log("workspace_ready", root)
     return root, project
+
+def create_project(config, name):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _().]{0,59}", name):
+        print("Use a project name with letters, numbers, spaces, underscores, dots or parentheses.")
+        return
+    root, starter = make_workspace(config)
+    project = root / "Projects" / name
+    try:
+        shutil.copytree(starter, project)
+    except FileExistsError:
+        print(f"Project already exists: {project}")
+        return
+    log("created_project", project)
+    print(f"Created project: {project}")
+    open_editor(config, project)
+
+def list_projects(config):
+    root = Path(config["workspace"]).expanduser().resolve() / "Projects"
+    root.mkdir(parents=True, exist_ok=True)
+    projects = sorted(path for path in root.iterdir() if path.is_dir())
+    if not projects:
+        print("No projects yet.")
+        return
+    print("Projects")
+    for project in projects:
+        print(f"  {project.name}")
+
+def open_project(config, name):
+    if not name:
+        print("Usage: py devghost.py open <project-name>")
+        return
+    root = Path(config["workspace"]).expanduser().resolve() / "Projects"
+    project = (root / name).resolve()
+    if project.parent != root.resolve() or not project.is_dir():
+        print(f"Project not found: {name}")
+        return
+    open_editor(config, project)
 
 def open_editor(config, folder):
     try:
@@ -155,7 +194,8 @@ def show_status():
 
 def main():
     parser = argparse.ArgumentParser(description="DevGhost Windows workstation helper")
-    parser.add_argument("command", choices=("init", "run", "research", "status"), nargs="?", default="init")
+    parser.add_argument("command", choices=("init", "run", "research", "status", "create", "projects", "open"), nargs="?", default="init")
+    parser.add_argument("name", nargs="?")
     parser.add_argument("--minutes", type=int)
     parser.add_argument("--query", default="")
     args = parser.parse_args()
@@ -172,6 +212,15 @@ def main():
         run_session(config, args.minutes)
     elif args.command == "research":
         research(config, args.query)
+    elif args.command == "create":
+        if not args.name:
+            print("Usage: py devghost.py create <project-name>")
+        else:
+            create_project(config, args.name)
+    elif args.command == "projects":
+        list_projects(config)
+    elif args.command == "open":
+        open_project(config, args.name)
     else:
         show_status()
 
