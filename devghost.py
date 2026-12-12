@@ -28,6 +28,7 @@ DEFAULT_CONFIG = {
     "ai_provider": "groq",
     "ai_api_key": "",
     "ai_model": "openai/gpt-oss-120b",
+    "action_delay": 3,
     "project_goal": "Build a complete web application with a frontend, backend and API.",
     "project_name": "MyProject",
     "topics": ["Python project structure", "JavaScript DOM manipulation", "CSS responsive layout", "Git branching basics", "HTML accessibility"],
@@ -242,24 +243,27 @@ def groq_request(config, messages, tools):
     key=str(config.get("ai_api_key","")).strip()
     if not key:
         raise RuntimeError("Add your API key in DevGhost settings first.")
-    payload={"model":config.get("ai_model") or "openai/gpt-oss-120b","messages":messages,"tools":tools,"tool_choice":"auto","temperature":0.7,"max_completion_tokens":6000}
-    try:
-        response=requests.post(
-            "https://api.groq.com/openai/v1/chat/completions",
-            headers={"Authorization":f"Bearer {key}","Content-Type":"application/json"},
-            json=payload,
-            timeout=120
-        )
-        response.raise_for_status()
-        data=response.json()
-    except requests.HTTPError as exc:
-        response=exc.response
-        detail=response.text[:3000] if response is not None else str(exc)
-        request_id=response.headers.get("x-request-id","unknown") if response is not None else "unknown"
-        code=response.status_code if response is not None else "error"
-        raise RuntimeError(f"Groq API returned HTTP {code} (request {request_id}): {detail}") from exc
-    except requests.RequestException as exc:
-        raise RuntimeError(f"Could not reach Groq API: {exc}") from exc
+    payload={"model":config.get("ai_model") or "openai/gpt-oss-120b","messages":messages,"tools":tools,"tool_choice":"auto","temperature":0.3,"max_completion_tokens":1800}
+    for attempt in range(4):
+        try:
+            response=requests.post("https://api.groq.com/openai/v1/chat/completions",headers={"Authorization":f"Bearer {key}","Content-Type":"application/json"},json=payload,timeout=120)
+            if response.status_code==429 and attempt<3:
+                match=re.search(r"try again in ([0-9.]+)s",response.text,re.I)
+                delay=min(60,max(2,float(match.group(1)) if match else 20))
+                print(f"Groq rate limit reached. Retrying in {delay:g} seconds...")
+                time.sleep(delay)
+                continue
+            response.raise_for_status()
+            data=response.json()
+            break
+        except requests.HTTPError as exc:
+            response=exc.response
+            detail=response.text[:3000] if response is not None else str(exc)
+            request_id=response.headers.get("x-request-id","unknown") if response is not None else "unknown"
+            code=response.status_code if response is not None else "error"
+            raise RuntimeError(f"Groq API returned HTTP {code} (request {request_id}): {detail}") from exc
+        except requests.RequestException as exc:
+            raise RuntimeError(f"Could not reach Groq API: {exc}") from exc
     choices=data.get("choices") or []
     if not choices:
         raise RuntimeError("Groq returned no response choices.")
@@ -337,7 +341,7 @@ def execute_agent_tool(name, arguments, project):
 
 def run_agent_turn(config, project, goal, history, report, stop_event):
     tools=agent_tools()
-    for _ in range(8):
+    for _ in range(4):
         if stop_event.is_set(): return False
         message=groq_request(config,history,tools)
         history.append(message)
@@ -360,6 +364,7 @@ def run_agent_turn(config, project, goal, history, report, stop_event):
                 return True
             history.append({"role":"tool","tool_call_id":call["id"],"content":json.dumps(result,ensure_ascii=False)[:16000]})
             report(f"Action: {name}")
+            if stop_event.wait(max(0,float(config.get("action_delay",3)))): return False
     report("Agent reached the action limit for this turn. Continuing with a fresh planning turn.")
     return False
 
@@ -440,6 +445,7 @@ def launch_dashboard(config):
     duration=tk.IntVar(value=int(config["session_minutes"]))
     api_key=tk.StringVar(value=str(config.get("ai_api_key","")))
     model=tk.StringVar(value=str(config.get("ai_model","openai/gpt-oss-120b")))
+    action_delay=tk.DoubleVar(value=float(config.get("action_delay",3)))
     goal=tk.StringVar(value=str(config.get("project_goal","Build a complete web application with a frontend, backend and API.")))
     project_name=tk.StringVar(value=str(config.get("project_name","MyProject")) )
     style=ttk.Style(root)
@@ -462,6 +468,8 @@ def launch_dashboard(config):
     ttk.Entry(settings,textvariable=api_key,show="*",width=70).pack(fill="x",pady=(3,8))
     ttk.Label(settings,text="Model").pack(anchor="w")
     ttk.Entry(settings,textvariable=model).pack(fill="x",pady=(3,8))
+    ttk.Label(settings,text="Pause between actions (seconds)").pack(anchor="w")
+    ttk.Spinbox(settings,from_=0,to=15,increment=0.5,textvariable=action_delay).pack(fill="x",pady=(3,8))
     ttk.Label(settings,text="Project name").pack(anchor="w")
     ttk.Entry(settings,textvariable=project_name).pack(fill="x",pady=(3,8))
     ttk.Label(settings,text="Project goal").pack(anchor="w")
@@ -504,6 +512,7 @@ def launch_dashboard(config):
             return
         config["ai_api_key"]=api_key.get().strip()
         config["ai_model"]=model.get().strip() or "openai/gpt-oss-120b"
+        config["action_delay"]=max(0,min(15,float(action_delay.get())))
         config["project_goal"]=selected_goal
         config["project_name"]=selected_project
         CONFIG_FILE.write_text(json.dumps(config,indent=2),encoding="utf-8")
