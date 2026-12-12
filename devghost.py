@@ -27,7 +27,8 @@ DEFAULT_CONFIG = {
     "session_minutes": 60,
     "ai_provider": "grok",
     "ai_api_key": "",
-    "ai_model": "",
+    "ai_model": "grok-4.7",
+    "project_goal": "Build a complete web application with a frontend, backend and API.",
     "topics": ["Python project structure", "JavaScript DOM manipulation", "CSS responsive layout", "Git branching basics", "HTML accessibility"],
     "open_urls": ["https://developer.mozilla.org/", "https://docs.python.org/3/"]
 }
@@ -195,40 +196,138 @@ def show_status():
     for row in activities:
         print(" | ".join(str(value) for value in row))
 
-def automation_cycle(config, project, cycle):
-    tasks = [
-        ("HTML structure", "Create a semantic page section with a heading, description and accessible navigation.", "export function renderSection(title, description){\n    const section=document.createElement('section');\n    const heading=document.createElement('h2');\n    const text=document.createElement('p');\n    heading.textContent=title;\n    text.textContent=description;\n    section.append(heading,text);\n    return section;\n}\n"),
-        ("CSS layout", "Build a responsive card layout using CSS Grid.", ".card-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:1rem}\n.card{padding:1.25rem;border:1px solid #ddd;border-radius:12px}\n"),
-        ("JavaScript interaction", "Add a reusable accessible button interaction.", "export function setButtonState(button,active){\n    button.setAttribute('aria-pressed',String(Boolean(active)));\n    button.classList.toggle('is-active',Boolean(active));\n}\n"),
-        ("Form validation", "Validate required form fields without relying on browser alerts.", "export function validateForm(form){\n    const invalid=[...form.querySelectorAll('[required]')].filter(field=>!field.value.trim());\n    invalid.forEach(field=>field.setAttribute('aria-invalid','true'));\n    return invalid.length===0;\n}\n"),
-        ("Project documentation", "Document the modules and how to run the project.", "# Automation Lab\n\nThis project is maintained by DevGhost's bounded local automation session.\n\n## Modules\n\nEach cycle adds one small, reviewable frontend exercise.\n")
+def safe_project_path(project, relative):
+    path=(project/relative).resolve()
+    if path==project.resolve() or project.resolve() not in path.parents:
+        raise ValueError("Path must stay inside the active project.")
+    blocked={".git","node_modules","__pycache__",".venv","venv"}
+    if any(part in blocked for part in path.parts) or path.name.lower() in {".env",".env.local","devghost.json","devghost.db"}:
+        raise ValueError("That path is protected.")
+    return path
+
+def grok_request(config, messages, tools):
+    import urllib.request
+    import urllib.error
+    key=str(config.get("ai_api_key","")).strip()
+    if not key:
+        raise RuntimeError("Add your API key in DevGhost settings first.")
+    payload={"model":config.get("ai_model") or "grok-4.7","messages":messages,"tools":tools,"tool_choice":"auto","temperature":0.7,"max_completion_tokens":6000}
+    request=urllib.request.Request("https://api.x.ai/v1/chat/completions",data=json.dumps(payload).encode("utf-8"),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"},method="POST")
+    try:
+        with urllib.request.urlopen(request,timeout=120) as response:
+            data=json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail=exc.read().decode("utf-8",errors="replace")[:2000]
+        raise RuntimeError(f"Grok API returned HTTP {exc.code}: {detail}") from exc
+    except (urllib.error.URLError,TimeoutError) as exc:
+        raise RuntimeError(f"Could not reach Grok API: {exc}") from exc
+    choices=data.get("choices") or []
+    if not choices:
+        raise RuntimeError("Grok returned no response choices.")
+    return choices[0]["message"]
+
+def agent_tools():
+    definitions=[
+        ("list_files","List project files and directories.",{"type":"object","properties":{"directory":{"type":"string","description":"Relative directory. Use . for project root."}},"required":["directory"]}),
+        ("read_file","Read a UTF-8 project file.",{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}),
+        ("write_file","Create or update a UTF-8 project file.",{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}),
+        ("create_directory","Create a project directory.",{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}),
+        ("run_check","Run a safe project validation command. Allowed: python -m compileall ., python -m pytest, node --check <relative-js-file>, npm test, npm run build, git status --short.",{"type":"object","properties":{"command":{"type":"string"},"target":{"type":"string"}},"required":["command"]}),
+        ("finish_goal","Mark the requested project goal complete when implementation and checks are genuinely finished.",{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"]})
     ]
-    title, objective, source = tasks[(cycle-1)%len(tasks)]
-    tasks_dir = project / "automation" / "tasks"
-    modules_dir = project / "automation" / "modules"
-    tasks_dir.mkdir(parents=True,exist_ok=True)
-    modules_dir.mkdir(parents=True,exist_ok=True)
-    task_file = tasks_dir / f"task_{cycle:03}.md"
-    extension = ("js","css","js","js","md")[(cycle-1)%len(tasks)]
-    module_file = modules_dir / f"module_{cycle:03}.{extension}"
-    task_file.write_text(f"# Cycle {cycle}: {title}\n\n{objective}\n\nStatus: generated for review.\n",encoding="utf-8")
-    module_file.write_text(source,encoding="utf-8")
-    log("automation_cycle",f"cycle={cycle}; task={title}")
-    return title, task_file
+    return [{"type":"function","function":{"name":name,"description":description,"parameters":schema}} for name,description,schema in definitions]
 
-def launch_preview(project, port):
-    return subprocess.Popen([sys.executable,"-m","http.server",str(port),"--bind","127.0.0.1","--directory",str(project)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+def execute_agent_tool(name, arguments, project):
+    if name=="finish_goal":
+        return {"finished":True,"summary":str(arguments.get("summary","Goal marked complete."))}
+    if name=="list_files":
+        directory=safe_project_path(project,arguments.get("directory","."))
+        if not directory.is_dir():
+            return {"error":"Directory not found."}
+        entries=[]
+        for path in sorted(directory.rglob("*")):
+            if len(entries)>=250: break
+            if any(part in {".git","node_modules","__pycache__",".venv","venv"} for part in path.parts): continue
+            entries.append({"path":str(path.relative_to(project)),"type":"directory" if path.is_dir() else "file"})
+        return {"entries":entries}
+    if name=="read_file":
+        path=safe_project_path(project,arguments["path"])
+        if not path.is_file(): return {"error":"File not found."}
+        if path.stat().st_size>50000: return {"error":"File exceeds the 50 KB read limit."}
+        return {"path":str(path.relative_to(project)),"content":path.read_text(encoding="utf-8",errors="replace")}
+    if name=="write_file":
+        path=safe_project_path(project,arguments["path"])
+        content=str(arguments["content"])
+        if len(content)>100000: return {"error":"File exceeds the 100 KB write limit."}
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text(content,encoding="utf-8")
+        log("agent_write_file",path)
+        return {"written":str(path.relative_to(project)),"bytes":len(content.encode("utf-8"))}
+    if name=="create_directory":
+        path=safe_project_path(project,arguments["path"])
+        path.mkdir(parents=True,exist_ok=True)
+        return {"created":str(path.relative_to(project))}
+    if name=="run_check":
+        command=str(arguments.get("command","")).strip()
+        target=str(arguments.get("target","")).strip()
+        if command=="python -m compileall .":
+            args=[sys.executable,"-m","compileall","."]
+        elif command=="python -m pytest":
+            args=[sys.executable,"-m","pytest"]
+        elif command=="node --check" and target:
+            args=["node","--check",str(safe_project_path(project,target))]
+        elif command=="npm test":
+            args=["npm","test","--","--runInBand"]
+        elif command=="npm run build":
+            args=["npm","run","build"]
+        elif command=="git status --short":
+            args=["git","status","--short"]
+        else:
+            return {"error":"Command is not on the allowed validation list."}
+        try:
+            result=subprocess.run(args,cwd=project,capture_output=True,text=True,timeout=90,shell=False)
+            return {"exit_code":result.returncode,"stdout":result.stdout[-12000:],"stderr":result.stderr[-12000:]}
+        except (OSError,subprocess.TimeoutExpired) as exc:
+            return {"error":str(exc)}
+    return {"error":"Unknown tool."}
 
-def run_automation(config, minutes, report, stop_event):
+def run_agent_turn(config, project, goal, history, report, stop_event):
+    tools=agent_tools()
+    for _ in range(8):
+        if stop_event.is_set(): return False
+        message=grok_request(config,history,tools)
+        history.append(message)
+        calls=message.get("tool_calls") or []
+        if not calls:
+            content=message.get("content") or "Grok returned no text."
+            report(content[:2500])
+            return False
+        for call in calls:
+            if stop_event.is_set(): return False
+            name=call["function"]["name"]
+            try:
+                arguments=json.loads(call["function"].get("arguments") or "{}")
+                result=execute_agent_tool(name,arguments,project)
+            except Exception as exc:
+                result={"error":str(exc)}
+            log("agent_tool",f"{name}: {str(result)[:500]}")
+            if result.get("finished"):
+                report(result.get("summary","Goal completed."))
+                return True
+            history.append({"role":"tool","tool_call_id":call["id"],"content":json.dumps(result,ensure_ascii=False)[:16000]})
+            report(f"Action: {name}")
+    report("Agent reached the action limit for this turn. Continuing with a fresh planning turn.")
+    return False
+
+def run_automation(config, minutes, goal, report, stop_event):
     duration=min(240,max(1,int(minutes)))*60
-    root, starter=make_workspace(config)
+    root,starter=make_workspace(config)
     project=root/"Projects"/"AutomationLab"
     project.mkdir(parents=True,exist_ok=True)
     for name in ("index.html","style.css","app.js"):
         source=starter/name
         target=project/name
-        if not target.exists():
-            shutil.copy2(source,target)
+        if not target.exists(): shutil.copy2(source,target)
     if not open_editor(config,project):
         report("Could not start VS Code. Automation stopped.")
         return
@@ -238,26 +337,42 @@ def run_automation(config, minutes, report, stop_event):
         report(f"Could not start preview server: {exc}")
         return
     started=time.monotonic()
-    cycle=0
-    report(f"Running in {project}")
+    report(f"Project workspace: {project}")
     open_browser(config,f"http://127.0.0.1:{int(config['port'])}")
-    report("Preview is live. Automation is running.")
+    report("Connecting to the AI agent...")
+    system_prompt=("You are DevGhost, an autonomous software development agent working on the user's local project. "
+    "Your objective is to complete the user's goal, not to perform a fixed sequence of exercises. "
+    "Inspect the existing project first. Make a practical plan, then choose the next best action based on dependencies, current files and test results. "
+    "Work across frontend, backend, APIs, data storage, accessibility, documentation and tests when relevant. "
+    "Use the supplied tools to inspect, create and modify files and run allowed validation commands. "
+    "Make coherent, integrated changes rather than disconnected snippets. Recheck files after changes and fix failures. "
+    "Do not claim work is complete unless the application meets the goal and relevant checks pass. "
+    "Do not access files outside the active project. Do not request, read or store secrets. Never write API keys or credentials into project files. "
+    "Do not delete user files. Avoid overwriting existing project files without first reading them. "
+    "You may choose tasks in any useful order; do not follow a repetitive cycle. "
+    "When the goal is complete, call finish_goal. If blocked, explain the blocker instead of pretending.")
+    history=[{"role":"system","content":system_prompt},{"role":"user","content":f"Project goal: {goal}\n\nProject directory: {project}\n\nStart by inspecting the project and independently decide the best implementation plan. Continue working until the goal is complete, I stop you or the time limit expires."}]
+    log("automation_started",f"goal={goal}; project={project}")
     try:
         while not stop_event.is_set() and time.monotonic()-started<duration:
-            cycle+=1
-            title,task=automation_cycle(config,project,cycle)
-            report(f"Cycle {cycle}: {title} | {task.name}")
-            remaining=duration-(time.monotonic()-started)
-            if remaining<=0 or stop_event.wait(min(120,remaining)):
+            if run_agent_turn(config,project,goal,history,report,stop_event):
+                report("Goal marked complete by the agent.")
                 break
+            remaining=duration-(time.monotonic()-started)
+            if remaining>0 and not stop_event.wait(min(8,remaining)):
+                history.append({"role":"user","content":"Continue toward the project goal. Inspect the current state and choose the next useful action. Do not repeat completed work."})
+    except Exception as exc:
+        report(f"Agent error: {exc}")
+        log("agent_error",exc)
     finally:
         server.terminate()
-        try:
-            server.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            server.kill()
-        log("automation_stopped",f"cycles={cycle}")
-        report(f"Stopped. Completed {cycle} automation cycles.")
+        try: server.wait(timeout=5)
+        except subprocess.TimeoutExpired: server.kill()
+        log("automation_stopped",f"elapsed={int(time.monotonic()-started)} seconds")
+        report("Session stopped. Project files and progress remain saved.")
+
+def launch_preview(project, port):
+    return subprocess.Popen([sys.executable,"-m","http.server",str(port),"--bind","127.0.0.1","--directory",str(project)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
 def launch_dashboard(config):
     import tkinter as tk
@@ -272,6 +387,9 @@ def launch_dashboard(config):
     worker=None
     status=tk.StringVar(value="Ready")
     duration=tk.IntVar(value=int(config["session_minutes"]))
+    api_key=tk.StringVar(value=str(config.get("ai_api_key","")))
+    model=tk.StringVar(value=str(config.get("ai_model","grok-4.7")))
+    goal=tk.StringVar(value=str(config.get("project_goal","Build a complete web application with a frontend, backend and API.")))
     style=ttk.Style(root)
     style.theme_use("clam")
     style.configure("TFrame",background="#171321")
@@ -286,6 +404,14 @@ def launch_dashboard(config):
     controls.pack(fill="x")
     ttk.Label(controls,text="Run duration (minutes)").pack(side="left")
     ttk.Spinbox(controls,from_=1,to=240,textvariable=duration,width=7).pack(side="left",padx=12)
+    settings=ttk.Frame(frame)
+    settings.pack(fill="x",pady=(12,0))
+    ttk.Label(settings,text="Grok API key").pack(anchor="w")
+    ttk.Entry(settings,textvariable=api_key,show="*",width=70).pack(fill="x",pady=(3,8))
+    ttk.Label(settings,text="Model").pack(anchor="w")
+    ttk.Entry(settings,textvariable=model).pack(fill="x",pady=(3,8))
+    ttk.Label(settings,text="Project goal").pack(anchor="w")
+    ttk.Entry(settings,textvariable=goal).pack(fill="x",pady=(3,8))
     buttons=ttk.Frame(frame)
     buttons.pack(fill="x",pady=18)
     start_button=ttk.Button(buttons,text="START")
@@ -314,12 +440,23 @@ def launch_dashboard(config):
         except (ValueError,tk.TclError):
             status.set("Enter a duration between 1 and 240 minutes.")
             return
+        selected_goal=goal.get().strip()
+        if not selected_goal:
+            status.set("Enter a project goal first.")
+            return
+        config["ai_api_key"]=api_key.get().strip()
+        config["ai_model"]=model.get().strip() or "grok-4.7"
+        config["project_goal"]=selected_goal
+        CONFIG_FILE.write_text(json.dumps(config,indent=2),encoding="utf-8")
+        if not config["ai_api_key"]:
+            status.set("Enter your Grok API key first.")
+            return
         stop_event.clear()
         start_button.configure(state="disabled")
         stop_button.configure(state="normal")
         def execute():
             try:
-                run_automation(config,selected,report,stop_event)
+                run_automation(config,selected,selected_goal,report,stop_event)
             finally:
                 root.after(0,lambda:(start_button.configure(state="normal"),stop_button.configure(state="disabled")))
         worker=threading.Thread(target=execute,daemon=True)
