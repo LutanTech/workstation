@@ -345,7 +345,8 @@ def main():
         raise SystemExit(1)
     config = load_config()
     connect().close()
-    if args.command == "gui":\n        launch_dashboard(config)\n    elif args.command == "init":
+    if args.command == "gui":
+        launch_dashboard(config)\n    elif args.command == "init":
         root, project = make_workspace(config)
         print(f"Workspace: {root}\nStarter project: {project}")
         print(f"Configuration: {CONFIG_FILE}")
