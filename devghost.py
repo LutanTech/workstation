@@ -27,7 +27,7 @@ DEFAULT_CONFIG = {
     "session_minutes": 60,
     "ai_provider": "groq",
     "ai_api_key": "",
-    "ai_model": "llama-3.3-70b-versatile",
+    "ai_model": "openai/gpt-oss-120b",
     "project_goal": "Build a complete web application with a frontend, backend and API.",
     "project_name": "MyProject",
     "topics": ["Python project structure", "JavaScript DOM manipulation", "CSS responsive layout", "Git branching basics", "HTML accessibility"],
@@ -238,20 +238,27 @@ def safe_project_path(project, relative):
     return path
 
 def groq_request(config, messages, tools):
-    import urllib.request
-    import urllib.error
+    import requests
     key=str(config.get("ai_api_key","")).strip()
     if not key:
         raise RuntimeError("Add your API key in DevGhost settings first.")
-    payload={"model":config.get("ai_model") or "llama-3.3-70b-versatile","messages":messages,"tools":tools,"tool_choice":"auto","temperature":0.7,"max_completion_tokens":6000}
-    request=urllib.request.Request("https://api.groq.com/openai/v1/chat/completions",data=json.dumps(payload).encode("utf-8"),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","User-Agent":"DevGhost/1.0"},method="POST")
+    payload={"model":config.get("ai_model") or "openai/gpt-oss-120b","messages":messages,"tools":tools,"tool_choice":"auto","temperature":0.7,"max_completion_tokens":6000}
     try:
-        with urllib.request.urlopen(request,timeout=120) as response:
-            data=json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail=exc.read().decode("utf-8",errors="replace")[:2000]
-        raise RuntimeError(f"Groq API returned HTTP {exc.code}: {detail}") from exc
-    except (urllib.error.URLError,TimeoutError) as exc:
+        response=requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization":f"Bearer {key}","Content-Type":"application/json"},
+            json=payload,
+            timeout=120
+        )
+        response.raise_for_status()
+        data=response.json()
+    except requests.HTTPError as exc:
+        response=exc.response
+        detail=response.text[:3000] if response is not None else str(exc)
+        request_id=response.headers.get("x-request-id","unknown") if response is not None else "unknown"
+        code=response.status_code if response is not None else "error"
+        raise RuntimeError(f"Groq API returned HTTP {code} (request {request_id}): {detail}") from exc
+    except requests.RequestException as exc:
         raise RuntimeError(f"Could not reach Groq API: {exc}") from exc
     choices=data.get("choices") or []
     if not choices:
@@ -432,7 +439,7 @@ def launch_dashboard(config):
     status=tk.StringVar(value="Ready")
     duration=tk.IntVar(value=int(config["session_minutes"]))
     api_key=tk.StringVar(value=str(config.get("ai_api_key","")))
-    model=tk.StringVar(value=str(config.get("ai_model","llama-3.3-70b-versatile")))
+    model=tk.StringVar(value=str(config.get("ai_model","openai/gpt-oss-120b")))
     goal=tk.StringVar(value=str(config.get("project_goal","Build a complete web application with a frontend, backend and API.")))
     project_name=tk.StringVar(value=str(config.get("project_name","MyProject")) )
     style=ttk.Style(root)
@@ -496,7 +503,7 @@ def launch_dashboard(config):
             status.set("Enter a project goal first.")
             return
         config["ai_api_key"]=api_key.get().strip()
-        config["ai_model"]=model.get().strip() or "llama-3.3-70b-versatile"
+        config["ai_model"]=model.get().strip() or "openai/gpt-oss-120b"
         config["project_goal"]=selected_goal
         config["project_name"]=selected_project
         CONFIG_FILE.write_text(json.dumps(config,indent=2),encoding="utf-8")
