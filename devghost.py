@@ -244,7 +244,7 @@ def groq_request(config, messages, tools):
     if not key:
         raise RuntimeError("Add your API key in DevGhost settings first.")
     payload={"model":config.get("ai_model") or "llama-3.3-70b-versatile","messages":messages,"tools":tools,"tool_choice":"auto","temperature":0.7,"max_completion_tokens":6000}
-    request=urllib.request.Request("https://api.groq.com/openai/v1/chat/completions",data=json.dumps(payload).encode("utf-8"),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"},method="POST")
+    request=urllib.request.Request("https://api.groq.com/openai/v1/chat/completions",data=json.dumps(payload).encode("utf-8"),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","User-Agent":"DevGhost/1.0"},method="POST")
     try:
         with urllib.request.urlopen(request,timeout=120) as response:
             data=json.loads(response.read().decode("utf-8"))
