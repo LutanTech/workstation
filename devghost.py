@@ -346,7 +346,8 @@ def main():
     config = load_config()
     connect().close()
     if args.command == "gui":
-        launch_dashboard(config)\n    elif args.command == "init":
+        launch_dashboard(config)
+    elif args.command == "init":
         root, project = make_workspace(config)
         print(f"Workspace: {root}\nStarter project: {project}")
         print(f"Configuration: {CONFIG_FILE}")
