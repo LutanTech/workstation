@@ -206,7 +206,8 @@ def automation_cycle(config, project, cycle):
     tasks_dir.mkdir(parents=True,exist_ok=True)
     modules_dir.mkdir(parents=True,exist_ok=True)
     task_file = tasks_dir / f"task_{cycle:03}.md"
-    module_file = modules_dir / f"module_{cycle:03}.txt"
+    extension = ("js","css","js","js","md")[(cycle-1)%len(tasks)]
+    module_file = modules_dir / f"module_{cycle:03}.{extension}"
     task_file.write_text(f"# Cycle {cycle}: {title}\n\n{objective}\n\nStatus: generated for review.\n",encoding="utf-8")
     module_file.write_text(source,encoding="utf-8")
     log("automation_cycle",f"cycle={cycle}; task={title}")
